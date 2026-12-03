@@ -1,11 +1,10 @@
 import os
-import sys
-sys.path.append("../../FloodNet/Code")
 
 class PATH:
     def __init__(self):
 
-        self.root_path = os.getcwd()
+        # Repo root derived from this file (not the cwd), so it works from any launch directory.
+        self.root_path = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         self.dataset_path = os.path.join(self.root_path, "Data")
         self.results_path = os.path.join(self.root_path,"TMN_FloodNet","Results")
         self.storage_path = os.path.join(self.results_path,"FloodNet_VT")

@@ -26,13 +26,11 @@ class TransformerModule(nn.Module):
             layer_outputs = layer_module(hidden_states, attention_mask, None, None, None)
 
             
-            hidden_states = layer_outputs[0]
+            # Older transformers return a tuple (hidden, ...); newer (>=5) return a bare tensor.
+            # In this model each module call has batch size 1, so for a tensor result [1, L, H] we keep it as is.
+            hidden_states = layer_outputs[0] if isinstance(layer_outputs, (tuple, list)) else layer_outputs
 
-            # Diagnostic compatibility check: preserve the batch dimension.
-            if hidden_states.dim() == 2:
-                hidden_states = hidden_states.unsqueeze(0)
-
-            if self.output_attentions:
+            if self.output_attentions and isinstance(layer_outputs, (tuple, list)):
                 all_attentions = all_attentions + (layer_outputs[1],)
 
         # Add last layer

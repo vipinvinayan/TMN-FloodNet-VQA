@@ -1,8 +1,12 @@
 import sys
-sys.path.append("../../FloodNet/Code")
-
 import os
+# Make the repo root importable regardless of the directory the script is launched from.
+REPO_ROOT = os.path.dirname(os.path.abspath(__file__))
+if REPO_ROOT not in sys.path:
+    sys.path.insert(0, REPO_ROOT)
+
 import math
+import glob
 import random
 import logging
 import argparse
@@ -31,6 +35,49 @@ logging.basicConfig(format = "%(asctime)s [%(levelname)s] %(name)s:%(lineno)s %(
                     level = logging.INFO)
 logger = logging.getLogger(__name__)
 
+
+def resolve_checkpoint(path_str):
+    """Resolve and validate the checkpoint path BEFORE building the (expensive) model.
+    Never silently substitutes another checkpoint; lists candidates on failure."""
+    ckpt = os.path.abspath(os.path.expanduser(path_str))
+    if os.path.isfile(ckpt):
+        return ckpt
+    model_root = os.path.join(REPO_ROOT, "TMN_FloodNet", "Results", "FloodNet_VT", "Model")
+    candidates = []
+    for ext in (".bin", ".pt", ".pth", ".ckpt"):
+        candidates += glob.glob(os.path.join(model_root, "**", "*" + ext), recursive=True)
+    msg = [f"Checkpoint not found: {ckpt}"]
+    if os.path.isdir(ckpt):
+        msg.append("(that path is a directory; pass the full path to the .bin file)")
+    if candidates:
+        msg.append("Available checkpoint candidates under " + model_root + ":")
+        msg += ["  " + c for c in sorted(candidates)]
+        msg.append("Pass one of them with --from_pretrained (the trainer names files "
+                   "TMN_FloodNet_L<layers>_Ep<epochs>_ImSize<size>.bin inside Model/<save_name>/).")
+    else:
+        msg.append("No checkpoint files (.bin/.pt/.pth/.ckpt) found under " + model_root)
+    raise FileNotFoundError(os.linesep.join(msg))
+
+
+def load_checkpoint_strict(model, ckpt_path):
+    """Load a raw state_dict (as written by the trainer) with strict key/shape matching.
+    weights_only=True avoids arbitrary pickle execution; map_location makes CPU-only machines work."""
+    state = torch.load(ckpt_path, map_location="cpu", weights_only=True)
+    if isinstance(state, dict) and "state_dict" in state and isinstance(state["state_dict"], dict):
+        state = state["state_dict"]
+    if isinstance(state, dict) and state and all(k.startswith("module.") for k in state):
+        state = {k[len("module."):]: v for k, v in state.items()}  # DataParallel-saved checkpoint
+    model.load_state_dict(state, strict=True)
+
+
+def safe_div(a, b):
+    return a / float(b) if b else float("nan")
+
+
+def safe_metric(fn, y_true, y_pred):
+    return fn(y_true, y_pred, average='weighted', zero_division=0) if len(y_true) else float("nan")
+
+
 def main():
     parser = argparse.ArgumentParser()
     # Dataset Arguments
@@ -45,6 +92,8 @@ def main():
     parser.add_argument("--arch", type=str, default='s', help="Network architecture (stack, tree)", choices=['s', 't'])
     parser.add_argument("--vf", type=str, default='vt', help="use othre visual features", choices=['region', 'vt'])
     args = parser.parse_args()
+
+    ckpt_path = resolve_checkpoint(args.from_pretrained) if args.from_pretrained else None
     
     print('Arguments: ')
     print(args)
@@ -114,10 +163,13 @@ def main():
     model = TransformerModuleNetWithExtractor(config, transformer, extractor)
 
     if args.from_pretrained:
-        model.load_state_dict(torch.load(args.from_pretrained))
-        print(f'Loaded Pretrained Model From {args.from_pretrained}')
+        load_checkpoint_strict(model, ckpt_path)
+        print(f'Loaded Pretrained Model From {ckpt_path}')
+    else:
+        print('WARNING: --from_pretrained not given; evaluating randomly initialised weights.')
 
     model.to(device)
+    model.eval()  # disable dropout for inference (trainer's own test loop does this too)
     print('Model Initialized to: ',device)
     
     test_dataset = FloodNetVQA(dataroot = path_cfgs.dataset_path,
@@ -245,33 +297,33 @@ def main():
     os.makedirs(path, exist_ok=True)
     path = path + os.sep
     np.save(path+'y_true.npy',y_true_np)
-    np.save(path+'y_pred.npy',y_true_np)
+    np.save(path+'y_pred.npy',y_pred_np)
     print('Labels Saved')
 
     eval_acc = eval_total_matches / float(len(test_dataset))
-    eval_f1 = f1_score(y_true_total, y_pred_total, average='weighted')
-    eval_prec = precision_score(y_true_total, y_pred_total, average='weighted')
+    eval_f1 = safe_metric(f1_score, y_true_total, y_pred_total)
+    eval_prec = safe_metric(precision_score, y_true_total, y_pred_total)
     
-    eval_simple_acc = eval_simple_matches / float(total_simple)
-    eval_simple_f1 = f1_score(y_true_simple, y_pred_simple, average='weighted')
-    eval_simple_prec = precision_score(y_true_simple, y_pred_simple, average='weighted')
+    eval_simple_acc = safe_div(eval_simple_matches, total_simple)
+    eval_simple_f1 = safe_metric(f1_score, y_true_simple, y_pred_simple)
+    eval_simple_prec = safe_metric(precision_score, y_true_simple, y_pred_simple)
     
-    eval_complex_acc = eval_complex_matches / float(total_complex)
-    eval_complex_f1 = f1_score(y_true_complex, y_pred_complex, average='weighted')
-    eval_complex_prec = precision_score(y_true_complex, y_pred_complex, average='weighted')
+    eval_complex_acc = safe_div(eval_complex_matches, total_complex)
+    eval_complex_f1 = safe_metric(f1_score, y_true_complex, y_pred_complex)
+    eval_complex_prec = safe_metric(precision_score, y_true_complex, y_pred_complex)
     
-    eval_yesno_acc = eval_yesno_matches / float(total_yesno)
-    eval_yesno_f1 = f1_score(y_true_yesno, y_pred_yesno, average='weighted')
-    eval_yesno_prec = precision_score(y_true_yesno, y_pred_yesno, average='weighted')
+    eval_yesno_acc = safe_div(eval_yesno_matches, total_yesno)
+    eval_yesno_f1 = safe_metric(f1_score, y_true_yesno, y_pred_yesno)
+    eval_yesno_prec = safe_metric(precision_score, y_true_yesno, y_pred_yesno)
     
-    eval_condition_acc = eval_condition_matches / float(total_condition)
-    eval_condition_f1 = f1_score(y_true_condition, y_pred_condition, average='weighted')
-    eval_condition_prec = precision_score(y_true_condition, y_pred_condition, average='weighted')
+    eval_condition_acc = safe_div(eval_condition_matches, total_condition)
+    eval_condition_f1 = safe_metric(f1_score, y_true_condition, y_pred_condition)
+    eval_condition_prec = safe_metric(precision_score, y_true_condition, y_pred_condition)
     
-    eval_road_condition_acc = eval_road_condition_matches / float(total_road_condition)
+    eval_road_condition_acc = safe_div(eval_road_condition_matches, total_road_condition)
    
-    eval_road_condition_f1 = f1_score(y_true_road_condition, y_pred_road_condition, average='weighted')
-    eval_road_condition_prec = precision_score(y_true_road_condition, y_pred_road_condition, average='weighted')
+    eval_road_condition_f1 = safe_metric(f1_score, y_true_road_condition, y_pred_road_condition)
+    eval_road_condition_prec = safe_metric(precision_score, y_true_road_condition, y_pred_road_condition)
     
     eval_loss = eval_total_loss / float(len(test_dataset))
 
@@ -288,17 +340,17 @@ def main():
 
     print('Confusion Matrix::')
     print('Final Confusion Matrix Overall')
-    print(confusion_matrix(y_true_total, y_pred_total))
+    print(confusion_matrix(y_true_total, y_pred_total) if len(y_true_total) else 'No samples of this question type in the test split.')
     print('Simple Counting')
-    print(confusion_matrix(y_true_simple, y_pred_simple))
+    print(confusion_matrix(y_true_simple, y_pred_simple) if len(y_true_simple) else 'No samples of this question type in the test split.')
     print('Complex Counting')
-    print(confusion_matrix(y_true_complex, y_pred_complex))
+    print(confusion_matrix(y_true_complex, y_pred_complex) if len(y_true_complex) else 'No samples of this question type in the test split.')
     print('Yes-No')
-    print(confusion_matrix(y_true_yesno, y_pred_yesno))
+    print(confusion_matrix(y_true_yesno, y_pred_yesno) if len(y_true_yesno) else 'No samples of this question type in the test split.')
     print('Image Condition Recongnition')
-    print(confusion_matrix(y_true_condition, y_pred_condition))
+    print(confusion_matrix(y_true_condition, y_pred_condition) if len(y_true_condition) else 'No samples of this question type in the test split.')
     print('Road Condition Recognition')
-    print(confusion_matrix(y_true_road_condition, y_pred_road_condition))
+    print(confusion_matrix(y_true_road_condition, y_pred_road_condition) if len(y_true_road_condition) else 'No samples of this question type in the test split.')
 
 if __name__ == "__main__":
     main()

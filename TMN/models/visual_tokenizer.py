@@ -6,13 +6,20 @@ from torchvision.ops import MultiScaleRoIAlign
 
 from TMN.models.position_encoding import PositionEmbeddingSine
 
+def _resnet101_imagenet():
+    # Same ImageNet weights as the legacy `pretrained=True` (IMAGENET1K_V1), without the deprecation warning.
+    try:
+        return torchvision.models.resnet101(weights=torchvision.models.ResNet101_Weights.IMAGENET1K_V1)
+    except AttributeError:  # very old torchvision
+        return torchvision.models.resnet101(pretrained=True)
+
 class VisualTokenizer(nn.Module):
     def __init__(self, config):
         super().__init__()
 
         self.hidden_size = config.hidden_size
 
-        self.backbone = torchvision.models.resnet101(pretrained=True)
+        self.backbone = _resnet101_imagenet()
         self.backbone.out_channels = 2048
 
         # return_layers = {"layer1": "0", "layer2": "1", "layer3": "2", "layer4": "3"} 

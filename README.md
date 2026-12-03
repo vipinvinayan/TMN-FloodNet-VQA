@@ -15,7 +15,7 @@ This codebase is built on top of Transformer Module Networks (Repository: https:
 - For Linux based OS: \
 `bash TMN_FloodNet_VF_Trainer.sh`
 - For Windows based OS:\
-`python './TMN_FloodNet_VF_Trainer.py' --learning_rate 1e-5 --save_name 'FloodNet_VF_Test' --im_height 64 --im_width 64 --num_epochs 20.0 --batch_size 32 --gas 1 --num_module_layers 1 --arch 's' --vf 'vt'`
+`python './TMN_FloodNet/Trainers/TMN_FloodNet_VF_Trainer.py' --learning_rate 1e-5 --save_name 'FloodNet_VF_Test' --im_height 64 --im_width 64 --num_epochs 20.0 --batch_size 32 --gas 1 --num_module_layers 1 --arch 's' --vf 'vt'`
 - Change any parameters as needed
 - To add new label/answer, also add a dictionary entry in the Answers_Vocab.json
 
@@ -23,9 +23,14 @@ This codebase is built on top of Transformer Module Networks (Repository: https:
 - For Linux based OS: \
 `bash TMN_FloodNet_VF_Evaluator.sh`
 - For Windows based OS:\
-`python './TMN_FloodNet_VF_Evaluator.py' --from_pretrained './TMN_FloodNet/Results/FloodNet_VT/Model/FloodNet_VF_Train_20/TMN_FloodNet_L1_Ep20.bin' --im_height 64 --im_width 64 --seed 1 --batch_size 32 --num_module_layers 1 --arch 's' --vf 'vt'`
+`python './TMN_FloodNet_VF_Evaluator.py' --from_pretrained './TMN_FloodNet/Results/FloodNet_VT/Model/FloodNet_VF_Test/TMN_FloodNet_L1_Ep20_ImSize64.bin' --im_height 64 --im_width 64 --seed 1 --batch_size 32 --num_module_layers 1 --arch 's' --vf 'vt'`
 - Change any parameters as needed
 - To add new label/answer, also add a dictionary entry in the Answers_Vocab.json
+
+- Checkpoints are written by the trainer to `TMN_FloodNet/Results/FloodNet_VT/Model/<save_name>/TMN_FloodNet_L<layers>_Ep<epochs>_ImSize<size>.bin`
+  (`<save_name>` = `--save_name`, i.e. `FloodNet_VF_Test` for the command above). `--from_pretrained` must point to that exact file.
+- Run commands from anywhere; paths are resolved relative to the repository. Evaluation outputs go to `TMN_FloodNet/Results/FloodNet_VF_Test/Confusion_Matrix/` (`y_true.npy`, `y_pred.npy`).
+- Images must be extracted to `Data/Images/Train_Image/` (the Test split also reads from `Train_Image/`).
 
 # Note:
 - This repository is still in Development Phase
