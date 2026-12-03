@@ -393,7 +393,11 @@ if __name__ == "__main__":
     main()'''
 
 import sys
-sys.path.append("../../FloodNet/Code")
+import os
+# Make the repo root importable no matter where the script is launched from.
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+if REPO_ROOT not in sys.path:
+    sys.path.insert(0, REPO_ROOT)
 
 import os
 import math
@@ -408,7 +412,7 @@ from tqdm import tqdm, trange
 from torch.utils.data import DataLoader
 from torch.utils.data import random_split
 #from transformers import (WEIGHTS_NAME, AdamW, get_linear_schedule_with_warmup, BertConfig, BertTokenizer)
-from transformers import (WEIGHTS_NAME, get_linear_schedule_with_warmup, BertConfig, BertTokenizer)
+from transformers import get_linear_schedule_with_warmup, BertConfig  # WEIGHTS_NAME/BertTokenizer unused (removed in newer transformers)
 from torch.optim import AdamW
 
 
@@ -434,6 +438,7 @@ def main():
     parser.add_argument("--gas", default=1, type=float, help="gradient accumulation steps")
     parser.add_argument("--seed", type=int, default=42, help="random seed for initialization")
     parser.add_argument("--val_fraction", type=float, default=0.25, help="fraction of Train IMAGES held out for validation (image-wise, no leakage)")
+    parser.add_argument("--num_workers", type=int, default=16, help="DataLoader workers for training (use 2-4 on Kaggle/Colab)")
     parser.add_argument("--augment", action="store_true", help="random flips on training images (off by default to match earlier checkpoints)")
     # Model Arguments
     parser.add_argument("--num_module_layers", type=int, default=1, help="Number of module layers.")
@@ -514,7 +519,7 @@ def main():
     model = TransformerModuleNetWithExtractor(config, transformer, extractor)
 
     if args.from_pretrained:
-        model.load_state_dict(torch.load(args.from_pretrained))
+        model.load_state_dict(torch.load(args.from_pretrained, map_location='cpu', weights_only=True), strict=True)
         print(f'Loaded Transformer From {args.from_pretrained}')
 
     model.to(device)
@@ -554,7 +559,7 @@ def main():
     
     train_data_loader = DataLoader(train_dataset, 
                                    batch_size = train_batch_size, 
-                                   num_workers = 16, 
+                                   num_workers = args.num_workers, 
                                    shuffle = True)
     validation_data_loader = DataLoader(validation_dataset,
                                         batch_size=val_batch_size,
