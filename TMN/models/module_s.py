@@ -2,7 +2,8 @@ import torch
 from torch import nn
 from torch.nn.utils.weight_norm import weight_norm
 
-from transformers.modeling_bert import BertLayer
+#from transformers.modeling_bert import BertLayer
+from transformers.models.bert.modeling_bert import BertLayer
 
 class TransformerModule(nn.Module):
     def __init__(self, config):
@@ -21,8 +22,15 @@ class TransformerModule(nn.Module):
             if self.output_hidden_states:
                 all_hidden_states = all_hidden_states + (hidden_states,)
 
+
             layer_outputs = layer_module(hidden_states, attention_mask, None, None, None)
+
+            
             hidden_states = layer_outputs[0]
+
+            # Diagnostic compatibility check: preserve the batch dimension.
+            if hidden_states.dim() == 2:
+                hidden_states = hidden_states.unsqueeze(0)
 
             if self.output_attentions:
                 all_attentions = all_attentions + (layer_outputs[1],)

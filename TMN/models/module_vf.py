@@ -2,7 +2,8 @@ import torch
 from torch import nn
 from torch.nn.utils.weight_norm import weight_norm
 
-from transformers.modeling_bert import BertLayer
+#from transformers.modeling_bert import BertLayer
+from transformers.models.bert.modeling_bert import BertLayer
 
 from TMN.models.extractor import FeatureExtractor
 from TMN.models.visual_tokenizer import VisualTokenizer

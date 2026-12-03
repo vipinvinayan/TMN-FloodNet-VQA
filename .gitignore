@@ -1,0 +1,41 @@
+# Python cache files
+__pycache__/
+*.py[cod]
+*.pyo
+
+# Python virtual environments
+old/
+venv/
+.venv/
+env/
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Model checkpoints
+*.bin
+*.pt
+*.pth
+*.ckpt
+
+# Training outputs and model results
+TMN_FloodNet/Results/
+
+# Dataset images
+**/Train_Image-*
+**/Test_Image-*
+**/Images/
+
+# Generated evaluation files
+*.npy
+*.log
+
+# Temporary files
+*.tmp
+*.bak
+
+# OS files
+.DS_Store
+Thumbs.db
+desktop.ini
+tree.txt
