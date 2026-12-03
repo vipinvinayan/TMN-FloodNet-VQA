@@ -1,8 +1,8 @@
 import os
 import json
+import random
 import torch
 import numpy as np
-import transformers
 from PIL import Image
 from torch.utils.data import Dataset
 import torchvision.transforms as transforms
@@ -113,13 +113,20 @@ class Synthetic_Dataset(Dataset):
         return image, question, qs_type, program_string, args, answer
 
 class FloodNetVQA(Dataset):
-    def __init__(self, dataroot, partition, height, width):
+    def __init__(self, dataroot, partition, height, width, val_fraction=0.0, split_seed=42, augment=False):
         """Dataloader for FloodNet VQA dataset
            Inputs:
                 dataroot (str): Path to Dataset (Image and Questions)
-                partition (str): Partition Specifier ('Train', 'Val', 'Test')
+                partition (str): Partition Specifier ('Train', 'Val', 'Test').
+                    'Val' is an image-wise hold-out carved out of the Train questions.
                 height (int): Image Height
                 width (int): Image Width 
+                val_fraction (float): fraction of Train *images* held out as 'Val'. With 0.0 (default)
+                    'Train' contains every training question (original behaviour) and 'Val' is empty.
+                    All questions of one image go to the same side, so there is no image leakage.
+                split_seed (int): seed for the deterministic train/val image split
+                augment (bool): random flips for 'Train' (default False = original behaviour,
+                    which never actually applied the augmentation because of a 'train' vs 'Train' typo)
            Outputs:
                 Image (tensor): Image Tensor [Batchsize x Channels x Height x Width]
                 question (tuple): Tuple of Question strings in the batch
@@ -136,6 +143,7 @@ class FloodNetVQA(Dataset):
         self.func_vocab = json.load(open(os.path.join(dataroot, 'Vocabs', 'Functions_Vocab.json'), 'r'))
         self.ans_vocab = json.load(open(os.path.join(dataroot, 'Vocabs', 'Answers_Vocab.json'), 'r'))
         self.partition = partition
+        self.augment = augment
         self.preprocess_train = transforms.Compose([transforms.RandomHorizontalFlip(),
                                                     transforms.RandomVerticalFlip(),
                                                     transforms.Resize((self.im_height,self.im_width)),
@@ -148,18 +156,22 @@ class FloodNetVQA(Dataset):
         self.image_list = []
         self.answer_list = []
 
-        if partition == 'Train':
+        if partition in ('Train', 'Val'):
             question_file = open(os.path.join(self.qs_dataroot,'Train_Questions_Programs.json'))
             self.im_dataroot = os.path.join(self.im_dataroot, 'Train_Image')
-        #elif partition == 'Val':
-        #    question_file = open(os.path.join(self.qs_dataroot,'Valid_Question_Programs.json'))
-        #    self.im_dataroot = os.path.join(self.im_dataroot, 'Valid_Image')
         elif partition == 'Test':
             question_file = open(os.path.join(self.qs_dataroot,'Test_Questions_Programs.json'))
             self.im_dataroot = os.path.join(self.im_dataroot, 'Train_Image')
-        data = json.load(question_file)
-        
-        for key in list(data.keys()):
+        else:
+            raise ValueError("partition must be 'Train', 'Val' or 'Test', got %r" % (partition,))
+        with question_file:
+            data = json.load(question_file)
+
+        keys = list(data.keys())
+        if partition in ('Train', 'Val'):
+            keys = self._split_keys(data, keys, partition, val_fraction, split_seed)
+
+        for key in keys:
             q = data[key]['Question']
             q_type = data[key]['Question_Type']
             program = data[key]['Program']
@@ -170,6 +182,18 @@ class FloodNetVQA(Dataset):
             self.program_list.append(program)
             self.image_list.append(img_file)
             self.answer_list.append(ans)
+
+    @staticmethod
+    def _split_keys(data, keys, partition, val_fraction, split_seed):
+        """Deterministic image-wise train/val split of question keys."""
+        if not 0.0 <= val_fraction < 1.0:
+            raise ValueError("val_fraction must be in [0, 1)")
+        images = sorted({data[k]['Image_ID'] for k in keys})
+        random.Random(split_seed).shuffle(images)
+        val_images = set(images[:int(round(len(images) * val_fraction))])
+        if partition == 'Val':
+            return [k for k in keys if data[k]['Image_ID'] in val_images]
+        return [k for k in keys if data[k]['Image_ID'] not in val_images]
 
     def __len__(self):
         return len(self.image_list)
@@ -198,7 +222,7 @@ class FloodNetVQA(Dataset):
             index = index.tolist()
         # Image
         image = Image.open(os.path.join(self.im_dataroot, self.image_list[index])).convert('RGB')
-        if self.partition == 'train':
+        if self.partition == 'Train' and self.augment:
             image = self.preprocess_train(image).type(torch.FloatTensor)
         else:
             image = self.preprocess_val_test(image).type(torch.FloatTensor)

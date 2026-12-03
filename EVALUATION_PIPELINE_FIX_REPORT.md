@@ -66,3 +66,14 @@ python .\TMN_FloodNet_VF_Evaluator.py --from_pretrained .\TMN_FloodNet\Results\F
 
 ## 7. Remaining unknowns
 None blocking. Optional: verify on a CUDA machine.
+
+## 8. Step 2 – data/training gaps (code changes, training NOT run)
+| File | Change |
+|---|---|
+| `TMN_FloodNet/DataLoader.py` | `FloodNetVQA` got `val_fraction`, `split_seed`, `augment`. New `'Val'` partition = deterministic **image-wise** hold-out of the Train questions (no image leakage). Augmentation typo (`'train'` vs `'Train'`) fixed; it is opt-in (`augment=False` default) so behaviour matches existing checkpoints. Defaults (`val_fraction=0`) keep `'Train'` = all 3620 questions. Unknown partitions now raise. Removed unused `import transformers` (it broke imports on mismatched installs); question file handle is closed. |
+| `TMN_FloodNet/Trainers/TMN_FloodNet_VF_Trainer.py` (live half) | Replaced the question-level `random_split` (same image in train and val) with the image-wise split (`--val_fraction`, default 0.25); added `--augment`; re-enabled per-epoch validation (eval mode) and saves the best-validation model as `*_best.bin` in addition to the usual final-epoch `.bin` (evaluator naming unchanged); fixed `train_dataset.num_dataset` AttributeError (reachable when `--gas > 1`). |
+| `TMN_FloodNet/Utils/Check_Splits.py` (new) | Reports per-type counts, answer-vocab coverage, train/test image overlap, the image-wise val split, and (`--check_images`) missing images. |
+
+Findings: Train/Test share **0** images; all answers are in the vocab. **Road_Condition_Recognition appears in neither Train nor Test**: road-condition questions (`Filter(Road) & Condition`) are labelled `Condition_Recognition`, so the evaluator's Road-Condition row is always empty (NaN). This is a labelling matter in the data, not changed. The dead triple-quoted first half of the trainer was left untouched.
+
+Tests: syntax PASS; split logic PASS (2743 train + 877 val = 3620, disjoint images, deterministic, default unchanged); `Check_Splits.py` data checks PASS, image presence BLOCKED here (no images); training run BLOCKED (not authorised / no GPU/images).

@@ -433,6 +433,8 @@ def main():
     parser.add_argument("--learning_rate", default=1e-5, type=float, help="The initial learning rate for Adam.")
     parser.add_argument("--gas", default=1, type=float, help="gradient accumulation steps")
     parser.add_argument("--seed", type=int, default=42, help="random seed for initialization")
+    parser.add_argument("--val_fraction", type=float, default=0.25, help="fraction of Train IMAGES held out for validation (image-wise, no leakage)")
+    parser.add_argument("--augment", action="store_true", help="random flips on training images (off by default to match earlier checkpoints)")
     # Model Arguments
     parser.add_argument("--num_module_layers", type=int, default=1, help="Number of module layers.")
     parser.add_argument("--from_pretrained", default='', type=str, help="model path")
@@ -518,19 +520,27 @@ def main():
     model.to(device)
     print('Model Initialized to: ',device)
     
-    dataset = FloodNetVQA(dataroot = path_cfgs.dataset_path,
-                          partition = 'Train',
-                          height = args.im_height,
-                          width = args.im_width)
+    # Image-wise split: all questions of an image are on the same side (the old question-level
+    # random_split leaked images between train and validation).
+    train_dataset = FloodNetVQA(dataroot = path_cfgs.dataset_path,
+                                partition = 'Train',
+                                height = args.im_height,
+                                width = args.im_width,
+                                val_fraction = args.val_fraction,
+                                split_seed = args.seed,
+                                augment = args.augment)
+    validation_dataset = FloodNetVQA(dataroot = path_cfgs.dataset_path,
+                                     partition = 'Val',
+                                     height = args.im_height,
+                                     width = args.im_width,
+                                     val_fraction = args.val_fraction,
+                                     split_seed = args.seed)
 
     test_dataset = FloodNetVQA(dataroot = path_cfgs.dataset_path,
                                partition = 'Test',
                                height = args.im_height,
                                width = args.im_width)
 
-    train_dataset, validation_dataset = random_split(dataset, 
-                                                     [0.75,0.25],
-                                                     generator=torch.Generator().manual_seed(args.seed))
     print("Training Data Examples: ",len(train_dataset))
     print("Validation Data Examples:",len(validation_dataset))
     print("Test Data Examples:",len(test_dataset)) 
@@ -548,8 +558,7 @@ def main():
                                    shuffle = True)
     validation_data_loader = DataLoader(validation_dataset,
                                         batch_size=val_batch_size,
-                                        num_workers=2,
-                                        drop_last=True)
+                                        num_workers=2)
     test_data_loader = DataLoader(test_dataset,
                                   batch_size=val_batch_size,
                                   num_workers=2)
@@ -646,7 +655,7 @@ def main():
 
             loss.backward()
 
-            if (step + 1) % gradient_accumulation_steps == 0 or (step + 1) == int(train_dataset.num_dataset / train_batch_size):
+            if (step + 1) % gradient_accumulation_steps == 0 or (step + 1) == int(len(train_dataset) / train_batch_size):
                 # torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
 
                 optimizer.step()
@@ -673,59 +682,31 @@ def main():
                     global_loss_tmp = 0
                     global_matches_tmp = 0
 
-        '''
-        # Validation after Each Epoch 
-        torch.set_grad_enabled(False)
-        model.eval()
-    
-        eval_total_matches = 0
-        eval_total_loss = 0
-        step_tmp_val = 0
+        # Validation after each epoch (skipped if val_fraction == 0)
+        if len(validation_dataset) > 0:
+            torch.set_grad_enabled(False)
+            model.eval()
+            val_matches, val_loss_sum = 0, 0.0
+            for batch in validation_data_loader:
+                img, qs, qs_type, pg_str, arguments, answer_id = batch
+                img = img.type(torch.FloatTensor).to(device)
+                arguments = arguments.type(torch.LongTensor).to(device)
+                answer_id = answer_id.type(torch.LongTensor).to(device)
+                _, pred = model(img, None, None, arguments, region_props=None, image_info=None)
+                val_loss_sum += nn.CrossEntropyLoss(reduction='sum')(pred, answer_id).item()
+                val_matches += (pred.argmax(1) == answer_id).sum().item()
+            n_val = len(validation_dataset)
+            eval_score = val_matches / float(n_val)
+            print(f'Validation Epoch:{epochId}, Accuracy:{eval_score:.4f}, Loss:{val_loss_sum / n_val:.4f}', flush=True)
+            torch.set_grad_enabled(True)
+            model.train()
 
-        for step, batch in enumerate(validation_data_loader):
-            iterId = startIterID + step + (epochId * num_steps)
-            #if device != torch.device("cpu"):
-                #batch = tuple(t.cuda(device=device, non_blocking=True) for t in batch)
-            img, qs, qs_type, pg_str, arguments, answer_id = (batch)
-            regions, img_info, spatials, image_mask  = None, None, None, None  # Visual Tokenizer does not use these arguments
-            #spatials = np.zeros((self.region_len, 5))
-            
-            img = img.type(torch.FloatTensor).to(device)
-            arguments = arguments.type(torch.LongTensor).to(device)
-            answer_id = answer_id.type(torch.LongTensor).to(device)
-            outputs, pred =  model(img, spatials, image_mask, arguments, region_props=regions, image_info=img_info)
+            if eval_score >= best_eval_score:
+                best_eval_score = eval_score
+                print("Best validation accuracy so far; saving *_best.bin at epoch", epochId)
+                model_to_save = (model.module if hasattr(model, "module") else model)
+                torch.save(model_to_save.state_dict(), os.path.join(savePath, "TMN_FloodNet_L" + str(args.num_module_layers) + '_Ep' + str(int(args.num_epochs)) + '_ImSize' + str(int(args.im_height)) + "_best.bin"))
 
-            loss_fn = nn.CrossEntropyLoss()
-            loss = loss_fn(pred, answer_id)
-
-            if n_gpu > 1:
-                loss = loss.mean() 
-            if gradient_accumulation_steps > 1:
-                loss = loss / gradient_accumulation_steps
-
-            logits = torch.max(pred, 1)[1].data  # argmax
-            count_matches = ((logits - answer_id) == 0).sum().float()
-
-            eval_total_matches += count_matches.item()   
-            eval_total_loss += loss.item()
-            step_tmp_val += img.size(0)
-
-        eval_score = eval_total_matches / float(len(validation_dataset))
-        eval_loss = eval_total_loss / float(len(validation_dataset))
-
-        print(f'Validation Epoch:{epochId}, Accuracy:{eval_score}, Loss:{"{:.4f}".format(eval_loss)}', flush=True)
-        torch.set_grad_enabled(True)
-
-        # Save a trained model
-        if eval_score >= best_eval_score:
-            best_eval_score = eval_score
-            best_model = model
-            print("Model Save Policy: Best Validation Accuracy. Saving finetuned model at Epoch: ", epochId)
-            model_to_save = (model.module if hasattr(model, "module") else model)  # Only save the model it-self
-            output_model_file = os.path.join(savePath, "TMN_FloodNet_L" + str(args.num_module_layers) + '_Ep' + str(int(args.num_epochs)) + '_ImSize' + str(int(args.im_height)) + ".bin")
-
-        torch.save(model_to_save.state_dict(), output_model_file)
-        '''
     
     model_to_save = (model.module if hasattr(model, "module") else model)  # Only save the model it-self
     output_model_file = os.path.join(savePath, "TMN_FloodNet_L" + str(args.num_module_layers) + '_Ep' + str(int(args.num_epochs)) + '_ImSize' + str(int(args.im_height)) + ".bin")
