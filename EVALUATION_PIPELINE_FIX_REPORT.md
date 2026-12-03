@@ -1,6 +1,6 @@
 # Evaluation pipeline fix report
 
-**Scope:** fixes only, made by static inspection. Nothing was executed against data: this clone has no checkpoint and no images (`Data/Images`), and the run is to happen on the friend's machine. Every runtime test below is therefore **BLOCKED**, not PASSED.
+**Scope:** fixes were made by static inspection on this clone (no checkpoint or images here). Runtime verification was then done by the friend on his machine (CPU, Python/conda env, transformers 5.19.0) with the corrected command; results are in section 5.
 
 ## 1. Root cause
 The command pointed at `FloodNet_VF_Train_20/TMN_FloodNet_L1_Ep20.bin`. The trainer (`Trainers/TMN_FloodNet_VF_Trainer.py`, save code ~L463/L724) writes `Model/<--save_name>/TMN_FloodNet_L<layers>_Ep<epochs>_ImSize<size>.bin`. With the README training command (`--save_name FloodNet_VF_Test`), and per `tree.txt`, the real file is `Model/FloodNet_VF_Test/TMN_FloodNet_L1_Ep20_ImSize64.bin`. Both directory and filename were wrong. This was also wrong in README.
@@ -33,11 +33,30 @@ Kept unchanged on purpose: `module_vf.py` local edit (BertLayer import path, nee
 - Dataset: JSONs and vocabs present and consistent; images **absent** here. Friend's tree shows `Data/Images/*_Image` folders listing only zips at top level — they must be extracted so `Data/Images/Train_Image/<ID>.JPG` exists.
 
 ## 5. Tests
-| Test | Status |
-|---|---|
-| Python syntax (`py_compile`) of changed files | PASS |
-| Vocabulary/answer consistency of test split | PASS |
-| CLI parse, missing-checkpoint handling, strict load, model init, dataset init, single sample/batch, CPU/GPU, full evaluation, metrics, npy outputs | BLOCKED (no checkpoint/images/environment here) |
+| Test | Status | Notes |
+|---|---|---|
+| Python syntax (`py_compile`) of changed files | PASS | run here |
+| Vocabulary/answer consistency of test split | PASS | run here |
+| CLI argument parsing | PASS | friend's run |
+| Checkpoint path resolution + strict weights-only load | PASS | no key/shape mismatch: checkpoint is a raw state_dict matching 1 module layer, 64x64, arch `s`, `vt` |
+| Model initialization | PASS | friend's run |
+| Dataset initialization / image loading | PASS | friend's run |
+| Single-batch / full test-set inference (891 questions, batch 32) | PASS | friend's run, CPU |
+| Metrics, confusion matrices, `y_true.npy`/`y_pred.npy` saving | PASS | "Labels Saved" printed; Road_Condition prints NaN + note instead of crashing |
+| Missing-checkpoint error message | BLOCKED | not exercised (checkpoint existed) |
+| CUDA/GPU run | BLOCKED | run was on CPU |
+
+### Friend's evaluation result (eval mode, dropout off)
+| Split | Accuracy | F1 | Precision |
+|---|---|---|---|
+| Total | 0.7576 | 0.7511 | 0.7471 |
+| Simple Counting | 0.2328 | 0.2108 | 0.1949 |
+| Complex Counting | 0.2214 | 0.2013 | 0.1937 |
+| Yes/No | 0.9040 | 0.9040 | 0.9040 |
+| Condition Recognition | 0.9829 | 0.9810 | 0.9793 |
+| Road Condition | NaN (0 test samples) | NaN | NaN |
+
+Cross-entropy loss 0.0223. Remaining warnings are harmless: `weight_norm` deprecation (intentionally unchanged to keep checkpoint key names) and a transformers `AttentionInterface` notice. Earlier results from this checkpoint (dropout active) and any earlier `y_pred.npy` are not comparable/valid.
 
 ## 6. Commands
 Final evaluation command and friend steps: see `FRIEND_SETUP_INSTRUCTIONS.md`.
@@ -46,4 +65,4 @@ python .\TMN_FloodNet_VF_Evaluator.py --from_pretrained .\TMN_FloodNet\Results\F
 ```
 
 ## 7. Remaining unknowns
-Strict load may still fail if the checkpoint was trained with a different config/transformers version; the friend should report the exact error. Needed from friend: the `.bin` and extracted `Train_Image/`.
+None blocking. Optional: verify on a CUDA machine.
